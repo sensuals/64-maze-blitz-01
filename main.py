@@ -1,15 +1,18 @@
-"""64-Maze Blitz solver: hybrid bit-parallel BFS / cell BFS.
+"""64-Maze Blitz solver (solver-b candidate): hybrid bit-parallel / cell BFS.
 
 Reads one batch file /input/<id>.in and writes /output/<id>.out with the
 minimum 4-directional step count from S to E per maze (or -1).
 
-Strategy per maze (chosen from measured junction density):
-  - junction fraction < 0.04  -> unidirectional cell BFS (corridors)
-  - junction fraction < 0.06  -> bidirectional cell BFS (perfect mazes)
-  - otherwise                 -> bit-parallel BFS over one big int,
-                                 preceded by a short probe from E that
-                                 detects small walled pockets early.
-A layer budget restarts pathological bitset runs as cell BFS.
+Design vs solver-a v1:
+  - single int(x, 2) mask build over the joined grid (one translate)
+  - token-stream parsing (one whitespace split)
+  - junction-density routing computed before any probe; the E-probe runs
+    only on the bitset route and its visited set is reused by the S-side
+    BFS (first frontier contact with the E-visited set gives the exact
+    distance), so probe layers are never wasted
+  - cell BFS: level-synchronous single-queue unidirectional, and
+    single-array signed-encoding bidirectional (no state copies)
+  - layer-budget restart of pathological bitset runs as cell BFS
 Standard library only.
 """
 import os
@@ -20,239 +23,301 @@ _TBL_CELL = bytes(1 if c == 35 else 0 for c in range(256))   # '#'->1, else 0
 
 
 def _cell_uni(W, st, sidx, eidx):
-    st[sidx] = -1  # distance d encoded as -(d+1); 0=open, 1=wall
-    q = [sidx]
-    head = 0
-    ap = q.append
-    while head < len(q):
-        u = q[head]
-        head += 1
-        du = -st[u]
-        v = u - 1
-        if st[v] == 0:
-            if v == eidx:
-                return du
-            st[v] = -du - 1
-            ap(v)
-        v = u + 1
-        if st[v] == 0:
-            if v == eidx:
-                return du
-            st[v] = -du - 1
-            ap(v)
-        v = u - W
-        if st[v] == 0:
-            if v == eidx:
-                return du
-            st[v] = -du - 1
-            ap(v)
-        v = u + W
-        if st[v] == 0:
-            if v == eidx:
-                return du
-            st[v] = -du - 1
-            ap(v)
+    # Level BFS; a single-cell frontier is walked as a chain without
+    # queue traffic until it branches, dies, or reaches E.
+    st[sidx] = 1
+    front = [sidx]
+    d = 0
+    while front:
+        if len(front) == 1:
+            u = front[0]
+            while True:
+                d += 1
+                nxt = -1
+                nb = None
+                v = u - 1
+                if st[v] == 0:
+                    if v == eidx:
+                        return d
+                    st[v] = 1
+                    nxt = v
+                v = u + 1
+                if st[v] == 0:
+                    if v == eidx:
+                        return d
+                    st[v] = 1
+                    if nxt < 0:
+                        nxt = v
+                    elif nb is None:
+                        nb = [nxt, v]
+                    else:
+                        nb.append(v)
+                v = u - W
+                if st[v] == 0:
+                    if v == eidx:
+                        return d
+                    st[v] = 1
+                    if nxt < 0:
+                        nxt = v
+                    elif nb is None:
+                        nb = [nxt, v]
+                    else:
+                        nb.append(v)
+                v = u + W
+                if st[v] == 0:
+                    if v == eidx:
+                        return d
+                    st[v] = 1
+                    if nxt < 0:
+                        nxt = v
+                    elif nb is None:
+                        nb = [nxt, v]
+                    else:
+                        nb.append(v)
+                if nb is not None:
+                    front = nb
+                    break
+                if nxt < 0:
+                    return -1
+                u = nxt
+            continue
+        d += 1
+        new = []
+        ap = new.append
+        for u in front:
+            v = u - 1
+            if st[v] == 0:
+                if v == eidx:
+                    return d
+                st[v] = 1
+                ap(v)
+            v = u + 1
+            if st[v] == 0:
+                if v == eidx:
+                    return d
+                st[v] = 1
+                ap(v)
+            v = u - W
+            if st[v] == 0:
+                if v == eidx:
+                    return d
+                st[v] = 1
+                ap(v)
+            v = u + W
+            if st[v] == 0:
+                if v == eidx:
+                    return d
+                st[v] = 1
+                ap(v)
+        front = new
     return -1
 
 
-def _cell_bi(W, state, sidx, eidx):
-    da = state[:]
-    db = state[:]
-    da[sidx] = -1
-    db[eidx] = -1
-    fa = [sidx]
-    fb = [eidx]
+def _cell_bi(W, st, sidx, eidx):
+    # st: 0 = open unvisited, 1 = wall; S side encodes -(d+1), E side d+2.
+    st[sidx] = -1
+    st[eidx] = 2
+    qa = [sidx]
+    qb = [eidx]
+    apa = qa.append
+    apb = qb.append
+    ha = hb = 0
     la = lb = 0
     best = -1
-    while fa and fb:
-        if len(fa) <= len(fb):
+    while ha < len(qa) and hb < len(qb):
+        if len(qa) - ha <= len(qb) - hb:
             la += 1
             enc = -la - 1
-            new = []
-            ap = new.append
-            for u in fa:
+            end = len(qa)
+            while ha < end:
+                u = qa[ha]
+                ha += 1
                 v = u - 1
-                if da[v] == 0:
-                    da[v] = enc
-                    o = db[v]
-                    if o < 0:
-                        cand = la - o - 1
-                        if best < 0 or cand < best:
-                            best = cand
-                    else:
-                        ap(v)
+                sv = st[v]
+                if sv == 0:
+                    st[v] = enc
+                    apa(v)
+                elif sv >= 2:
+                    cand = la + sv - 2
+                    if best < 0 or cand < best:
+                        best = cand
                 v = u + 1
-                if da[v] == 0:
-                    da[v] = enc
-                    o = db[v]
-                    if o < 0:
-                        cand = la - o - 1
-                        if best < 0 or cand < best:
-                            best = cand
-                    else:
-                        ap(v)
+                sv = st[v]
+                if sv == 0:
+                    st[v] = enc
+                    apa(v)
+                elif sv >= 2:
+                    cand = la + sv - 2
+                    if best < 0 or cand < best:
+                        best = cand
                 v = u - W
-                if da[v] == 0:
-                    da[v] = enc
-                    o = db[v]
-                    if o < 0:
-                        cand = la - o - 1
-                        if best < 0 or cand < best:
-                            best = cand
-                    else:
-                        ap(v)
+                sv = st[v]
+                if sv == 0:
+                    st[v] = enc
+                    apa(v)
+                elif sv >= 2:
+                    cand = la + sv - 2
+                    if best < 0 or cand < best:
+                        best = cand
                 v = u + W
-                if da[v] == 0:
-                    da[v] = enc
-                    o = db[v]
-                    if o < 0:
-                        cand = la - o - 1
-                        if best < 0 or cand < best:
-                            best = cand
-                    else:
-                        ap(v)
-            fa = new
+                sv = st[v]
+                if sv == 0:
+                    st[v] = enc
+                    apa(v)
+                elif sv >= 2:
+                    cand = la + sv - 2
+                    if best < 0 or cand < best:
+                        best = cand
         else:
             lb += 1
-            enc = -lb - 1
-            new = []
-            ap = new.append
-            for u in fb:
+            enc = lb + 2
+            end = len(qb)
+            while hb < end:
+                u = qb[hb]
+                hb += 1
                 v = u - 1
-                if db[v] == 0:
-                    db[v] = enc
-                    o = da[v]
-                    if o < 0:
-                        cand = lb - o - 1
-                        if best < 0 or cand < best:
-                            best = cand
-                    else:
-                        ap(v)
+                sv = st[v]
+                if sv == 0:
+                    st[v] = enc
+                    apb(v)
+                elif sv < 0:
+                    cand = lb - sv - 1
+                    if best < 0 or cand < best:
+                        best = cand
                 v = u + 1
-                if db[v] == 0:
-                    db[v] = enc
-                    o = da[v]
-                    if o < 0:
-                        cand = lb - o - 1
-                        if best < 0 or cand < best:
-                            best = cand
-                    else:
-                        ap(v)
+                sv = st[v]
+                if sv == 0:
+                    st[v] = enc
+                    apb(v)
+                elif sv < 0:
+                    cand = lb - sv - 1
+                    if best < 0 or cand < best:
+                        best = cand
                 v = u - W
-                if db[v] == 0:
-                    db[v] = enc
-                    o = da[v]
-                    if o < 0:
-                        cand = lb - o - 1
-                        if best < 0 or cand < best:
-                            best = cand
-                    else:
-                        ap(v)
+                sv = st[v]
+                if sv == 0:
+                    st[v] = enc
+                    apb(v)
+                elif sv < 0:
+                    cand = lb - sv - 1
+                    if best < 0 or cand < best:
+                        best = cand
                 v = u + W
-                if db[v] == 0:
-                    db[v] = enc
-                    o = da[v]
-                    if o < 0:
-                        cand = lb - o - 1
-                        if best < 0 or cand < best:
-                            best = cand
-                    else:
-                        ap(v)
-            fb = new
+                sv = st[v]
+                if sv == 0:
+                    st[v] = enc
+                    apb(v)
+                elif sv < 0:
+                    cand = lb - sv - 1
+                    if best < 0 or cand < best:
+                        best = cand
         if best >= 0 and la + lb >= best:
             return best
     return best
 
 
-def _prep_cell(R, C, rows):
+def _prep_cell(R, C, joined, si, ei):
     W = C + 2
-    grid = bytearray(b"\x01" * (W * (R + 2)))
-    sidx = eidx = -1
-    for r, row in enumerate(rows):
-        base = (r + 1) * W + 1
-        grid[base:base + C] = row.translate(_TBL_CELL)
-        sc = row.find(b"S")
-        if sc >= 0:
-            sidx = base + sc
-        ec = row.find(b"E")
-        if ec >= 0:
-            eidx = base + ec
-    return W, list(grid), sidx, eidx
+    cells = joined.translate(_TBL_CELL)
+    border = b"\x01" * W
+    padded = border + b"".join(
+        [b"\x01" + cells[r * C:(r + 1) * C] + b"\x01" for r in range(R)]
+    ) + border
+    st = list(padded)
+    sr, sc = divmod(si, C)
+    er, ec = divmod(ei, C)
+    return W, st, (sr + 1) * W + 1 + sc, (er + 1) * W + 1 + ec
 
 
 def _solve_maze(R, C, rows):
     W = C + 1  # one pad bit per row stops horizontal wrap
-    open_bits = 0
-    spos = epos = -1
-    for r, row in enumerate(rows):
-        open_bits |= int(row.translate(_TBL_BITS), 2) << (r * W)
-        sc = row.find(b"S")
-        if sc >= 0:
-            spos = r * W + (C - 1 - sc)
-        ec = row.find(b"E")
-        if ec >= 0:
-            epos = r * W + (C - 1 - ec)
-    o = open_bits
+    joined = b"".join(rows)
+    si = joined.find(b"S")
+    ei = joined.find(b"E")
+    bits = joined.translate(_TBL_BITS)
+    o = int(b"0".join([bits[r * C:(r + 1) * C] for r in range(R - 1, -1, -1)]), 2)
+    sr, sc = divmod(si, C)
+    er, ec = divmod(ei, C)
+    sbit = 1 << (sr * W + (C - 1 - sc))
+    ebit = 1 << (er * W + (C - 1 - ec))
+    # Junction density: fraction of open cells with >= 3 open neighbours.
     p = (o << 1) & o
     q = (o >> 1) & o
     rr = (o << W) & o
     ss = (o >> W) & o
-    jc = ((p & q & rr) | (p & q & ss) | (p & rr & ss) | (q & rr & ss)).bit_count()
+    jc = (((p & q) & (rr | ss)) | ((rr & ss) & (p | q))).bit_count()
     oc = o.bit_count()
-    sbit = 1 << spos
-    ebit = 1 << epos
-    # Probe E's component first: small walled pockets exhaust within a few
-    # layers, and short S-E paths are found from the E side immediately.
+    if jc * 50 < oc * 3:  # junction fraction < 0.06: corridor/perfect maze
+        # Mini-probe E first: a boxed-in E exhausts within a few layers,
+        # sparing a full corridor exploration from S.
+        fb = ebit
+        avb = o ^ ebit
+        for lv in range(1, 7):
+            fb = ((fb << 1) | (fb >> 1) | (fb << W) | (fb >> W)) & avb
+            if not fb:
+                return -1
+            if fb & sbit:
+                return lv
+            avb ^= fb
+        W2, st, sidx, eidx = _prep_cell(R, C, joined, si, ei)
+        return _cell_uni(W2, st, sidx, eidx)
+    # Bit-parallel route. Probe E's component first (small walled pockets
+    # exhaust quickly, short paths are found from the E side); the probe's
+    # visited set is then reused by the S-side BFS.
     fb = ebit
     avb = o ^ ebit
-    seen = 1
-    for lv in range(1, 17):
+    k = 0
+    narrow = 0
+    for lv in range(1, 21):
         fb = ((fb << 1) | (fb >> 1) | (fb << W) | (fb >> W)) & avb
         if not fb:
             return -1
         if fb & sbit:
             return lv
         avb ^= fb
-        seen += fb.bit_count()
-        if seen > 512:
-            break
-    if jc * 25 < oc:  # junction fraction < 0.04: corridor maze
-        W2, st, si, ei = _prep_cell(R, C, rows)
-        return _cell_uni(W2, st, si, ei)
-    if jc * 50 < oc * 3:  # junction fraction < 0.06: perfect-maze like
-        W2, st, si, ei = _prep_cell(R, C, rows)
-        return _cell_bi(W2, st, si, ei)
-    # Bit-parallel BFS from S.
+        k = lv
+        if lv in (12, 16, 20) and fb.bit_count() <= 1:
+            narrow += 1
+    if narrow == 3 and jc * 5 >= oc:
+        # E sits at the end of a narrow corridor inside an open maze:
+        # bidirectional cell BFS expands that corridor cheaply.
+        W2, st, sidx, eidx = _prep_cell(R, C, joined, si, ei)
+        return _cell_bi(W2, st, sidx, eidx)
+    visb = o ^ avb
     avail = o ^ sbit
     f = sbit
     d = 0
     while f:
         d += 1
-        f = ((f << 1) | (f >> 1) | (f << W) | (f >> W)) & avail
-        if f & ebit:
-            return d
+        f1 = ((f << 1) | (f >> 1) | (f << W) | (f >> W)) & avail
+        avail ^= f1
+        d += 1
+        f = ((f1 << 1) | (f1 >> 1) | (f1 << W) | (f1 >> W)) & avail
+        if f & visb:
+            if f1 & visb:
+                return d - 1 + k
+            return d + k
         avail ^= f
-        if d > 700 and f.bit_count() <= 20:
+        if not f1:
+            return -1
+        if d > 600 and f.bit_count() <= 16:
             # Pathological corridor misclassification: restart as cell BFS.
-            W2, st, si, ei = _prep_cell(R, C, rows)
-            return _cell_bi(W2, st, si, ei)
+            W2, st, sidx, eidx = _prep_cell(R, C, joined, si, ei)
+            return _cell_bi(W2, st, sidx, eidx)
     return -1
 
 
 def solve(data: bytes) -> bytes:
-    if b"\r" in data:
-        data = data.replace(b"\r\n", b"\n")
-    lines = data.split(b"\n")
-    t = int(lines[0].split()[0])
+    toks = data.split()
+    t = int(toks[0])
     idx = 1
     out = []
     ap = out.append
     for _ in range(t):
-        r_s, c_s = lines[idx].split()
-        idx += 1
-        R = int(r_s)
-        C = int(c_s)
-        rows = lines[idx:idx + R]
+        R = int(toks[idx])
+        C = int(toks[idx + 1])
+        idx += 2
+        rows = toks[idx:idx + R]
         idx += R
         ap(str(_solve_maze(R, C, rows)))
     return ("\n".join(out) + "\n").encode()
