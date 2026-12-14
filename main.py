@@ -1,13 +1,8 @@
-import os,gc
-gc.disable()
-_T=bytes(49 if c!=35 else 48 for c in range(256))
-_C=bytes(1 if c==35 else 0 for c in range(256))
-_S={}
-_E=set()
+import os,gc;gc.disable();_T=b'1'*35+b'0'+b'1'*220;_C=bytes(35)+b'\x01'+bytes(220);_S={};_E=set()
 def _tr(n):
  f=_S.get(n)
  if f is None:
-  t='_cell' if n in ('_un','_pp') else n
+  t='_cell'if n in('_un','_pp')else n
   if t not in _E:exec(_SRC[t],globals());_E.add(t)
   f=globals()[n];_S[n]=f
  return f
@@ -15,50 +10,51 @@ def _sm(R,C,rows):
  jn=b''.join(rows);si=jn.find(b'S');ei=jn.find(b'E')
  if R*C<=48:
   W2,g,sx,ex=_tr('_pp')(R,C,jn,si,ei);return _tr('_bi')(W2,g,sx,ex)
- bt=jn.translate(_T);sr,sc=divmod(si,C);er,ec=divmod(ei,C)
+ sr,sc=divmod(si,C);er,ec=divmod(ei,C)
  if R>=20 and C>=20 and R*C>=2500 and rows[2][0::2].count(35)*2>=C and rows[1][1::2].count(35)==0:
-  a=_tr('_lt')(R,C,bt,sr,sc,er,ec)
+  a=_tr('_lt')(R,C,jn.translate(_T),sr,sc,er,ec)
   if a is not None:return a
- return _tr('_rt')(R,C,bt,jn,si,ei,sr,sc,er,ec)
+ return _tr('_rt')(R,C,rows,jn,si,ei,sr,sc,er,ec)
 def solve(data):
  tk=data.split();t=int(tk[0]);ix=1;out=[];ap=out.append
  for _ in range(t):
-  R=int(tk[ix]);C=int(tk[ix+1]);ix+=2;rows=tk[ix:ix+R];ix+=R
-  ap(str(_sm(R,C,rows)))
- return ('\n'.join(out)+'\n').encode()
+  R=int(tk[ix]);C=int(tk[ix+1]);ix+=2;rows=tk[ix:ix+R];ix+=R;ap(str(_sm(R,C,rows)))
+ return('\n'.join(out)+'\n').encode()
 _SRC={'_rt':'''
-def _rt(R,C,bt,jn,si,ei,sr,sc,er,ec):
- W=C+1 if C&1==0 else C+2
- os_=(b'0'*(W-C)).join([bt[r*C:(r+1)*C] for r in range(R-1,-1,-1)]);o=int(os_,2)
- sp=sr*W+(C-1-sc);ep=er*W+(C-1-ec)
- sb=1<<sp;eb=1<<ep
- mh=abs(sr-er)+abs(sc-ec)
- p=(o<<1)&o;q=(o>>1)&o;rr=(o<<W)&o;ss=(o>>W)&o
- jc=(((p&q)&(rr|ss))|((rr&ss)&(p|q))).bit_count();oc=o.bit_count()
- if R*W<=2048 and jc*50>=oc*3:
-  a=_tr('_fb')(W,o,sb,eb,mh)
-  if a is not None:return a
- if jc*50<oc*3:
-  fb=eb;av=o^eb
-  for lv in range(1,7):
-   fb=((fb<<1)|(fb>>1)|(fb<<W)|(fb>>W))&av
-   if not fb:return -1
-   if lv>=mh and fb&sb:return lv
-   av^=fb
-  if oc<=900 or (oc-(((p&q)&~(rr|ss))|((rr&ss)&~(p|q))).bit_count())*8>=oc:
-   W2,g,sx,ex=_tr('_pp')(R,C,jn,si,ei);return _tr('_un')(W2,g,sx,ex)
-  a=_tr('_cr')(R,C,bt,si,ei,er,ec)
-  if a is None:
-   W2,g,sx,ex=_tr('_pp')(R,C,jn,si,ei);return _tr('_bi')(W2,g,sx,ex)
-  return a
- nb=p|q|rr|ss
- if not (eb&nb) or not (sb&nb):return -1
- if R*W<=2048:
-  W2,g,sx,ex=_tr('_pp')(R,C,jn,si,ei);return _tr('_un')(W2,g,sx,ex)
- a=_tr('_pk')(W,o,sp,ep,jc,oc,os_)
- if a is None:
+def _rt(R,C,rows,jn,si,ei,sr,sc,er,ec):
+ for r,c in ((sr,sc),(er,ec)):
+  if (c==0 or jn[r*C+c-1]==35) and (c+1>=C or jn[r*C+c+1]==35) and (r==0 or jn[(r-1)*C+c]==35) and (r+1>=R or jn[(r+1)*C+c]==35):return -1
+ W=C+1 if C&1==0 else C+2;sp=sr*W+C-1-sc;ep=er*W+C-1-ec;mh=abs(sr-er)+abs(sc-ec)
+ def bi():
   W2,g,sx,ex=_tr('_pp')(R,C,jn,si,ei);return _tr('_bi')(W2,g,sx,ex)
- return a
+ def un():
+  W2,g,sx,ex=_tr('_pp')(R,C,jn,si,ei);return _tr('_un')(W2,g,sx,ex)
+ if R*W<=2048:
+  os_=(b'#'*(W-C)).join(rows[::-1]).translate(_T);o=int(os_,2)
+  p=(o<<1)&o;q=(o>>1)&o;rr=(o<<W)&o;ss=(o>>W)&o
+  jc=(((p&q)&(rr|ss))|((rr&ss)&(p|q))).bit_count();oc=o.bit_count()
+  if jc*50>=oc*3:
+   a=_tr('_fb')(W,o,1<<sp,1<<ep,mh)
+   return a if a is not None else un()
+  uok=oc<=900 or (oc-(((p&q)&~(rr|ss))|((rr&ss)&~(p|q))).bit_count())*8>=oc
+ else:
+  r=_tr('_rs')(R,C,rows,jn,si,ei,W,sp,ep)
+  if type(r) is int:return r
+  uok=r[0]
+ fr=[ei];seen={ei};N=R*C
+ for d in range(1,7):
+  nw=[]
+  for u in fr:
+   for v in (u-1,u+1,u-C,u+C):
+    if 0<=v<N and jn[v]!=35 and v not in seen and not (v==u-1 and u%C==0) and not (v==u+1 and u%C==C-1):
+     if v==si:return d
+     seen.add(v);nw.append(v)
+  if not nw:return -1
+  fr=nw
+  if len(seen)>400:break
+ if uok:return un()
+ a=_tr('_cr')(R,C,jn.translate(_T),si,ei,er,ec)
+ return a if a is not None else bi()
 ''','_pk':'''
 def _pk(W,o,sp,ep,jc,oc,os_):
  a=(W-1)//2;b=(W+1)//2;st=(len(os_)-1)&1;Bo=int(os_[st::2],2);Wo=int(os_[1-st::2],2)
@@ -190,7 +186,7 @@ def _un(W,pd,si,ei):
 ''','_bi':'''
 def _bi(W,pd,si,ei):
  st=bytearray(pd);di=[0]*len(pd);st[si]=2;st[ei]=3
- qa=[si];qb=[ei];ha=hb=0;la=lb=0;bs=-1
+ qa=[si];qb=[ei];ha=hb=0;la=lb=0;bs=-1;D=(-1,1,-W,W)
  while ha<len(qa) and hb<len(qb):
   if len(qa)-ha<=len(qb)-hb:
    la+=1;en=len(qa);q=qa;ap=q.append;mk=2;om=3;lv=la;h=ha;side=0
@@ -198,43 +194,30 @@ def _bi(W,pd,si,ei):
    lb+=1;en=len(qb);q=qb;ap=q.append;mk=3;om=2;lv=lb;h=hb;side=1
   while h<en:
    u=q[h];h+=1
-   v=u-1;sv=st[v]
-   if sv==0:st[v]=mk;di[v]=lv;ap(v)
-   elif sv==om:
-    cd=lv+di[v]
-    if bs<0 or cd<bs:bs=cd
-   v=u+1;sv=st[v]
-   if sv==0:st[v]=mk;di[v]=lv;ap(v)
-   elif sv==om:
-    cd=lv+di[v]
-    if bs<0 or cd<bs:bs=cd
-   v=u-W;sv=st[v]
-   if sv==0:st[v]=mk;di[v]=lv;ap(v)
-   elif sv==om:
-    cd=lv+di[v]
-    if bs<0 or cd<bs:bs=cd
-   v=u+W;sv=st[v]
-   if sv==0:st[v]=mk;di[v]=lv;ap(v)
-   elif sv==om:
-    cd=lv+di[v]
-    if bs<0 or cd<bs:bs=cd
+   for dd in D:
+    v=u+dd;sv=st[v]
+    if sv==0:st[v]=mk;di[v]=lv;ap(v)
+    elif sv==om:
+     cd=lv+di[v]
+     if bs<0 or cd<bs:bs=cd
   if side==0:ha=h
   else:hb=h
   if bs>=0 and la+lb>=bs:return bs
  return bs
 ''','_cr':'''
 from _heapq import heappop,heappush
+_PW=[(1<<j)-1 for j in range(256)]
 def _cr(R,C,bt,si,ei,er,ec):
  ri=[int(bt[r*C:(r+1)*C],2) for r in range(R)]
  br=[ri[r]&((ri[r-1] if r else 0)|(ri[r+1] if r+1<R else 0)) for r in range(R)]
  br[er]|=1<<(C-1-ec)
  bn=[br[r]|~ri[r] for r in range(R)]
- ci=[None]*C;bc=[None]*C;pw=[(1<<j)-1 for j in range((R if R>C else C)+1)]
- di={si:0};pq=[(0,si)];pops=0;hp=heappush;ho=heappop;dg=di.get
+ ci=[None]*C;bc=[None]*C;pw=_PW if R<256 and C<256 else [(1<<j)-1 for j in range((R if R>C else C)+1)]
+ di=[1<<30]*(R*C);di[si]=0;sh=(R*C).bit_length();mk=(1<<sh)-1;pq=[si];pops=0;hp=heappush;ho=heappop
  while pq:
-  d,u=ho(pq)
+  ky=ho(pq);d=ky>>sh;u=ky&mk
   if u==ei:return d
-  if dg(u)!=d:continue
+  if di[u]!=d:continue
   pops+=1
   if pops>3000:return None
   r,c=divmod(u,C)
@@ -258,22 +241,20 @@ def _cr(R,C,bt,si,ei,er,ec):
     tj=x.bit_length()-1
     if not (B>>tj)&1:tj+=1
     t=base+step*tj;td=d+j-tj
-    if td<dg(t,1<<30):di[t]=td;hp(pq,(td,t))
+    if td<di[t]:di[t]=td;hp(pq,(td<<sh)|t)
    x=L&~pw[j+1]
    if x:
     tj=(x&-x).bit_length()-1
     if not (B>>tj)&1:tj-=1
     t=base+step*tj;td=d+tj-j
-    if td<dg(t,1<<30):di[t]=td;hp(pq,(td,t))
+    if td<di[t]:di[t]=td;hp(pq,(td<<sh)|t)
  return -1
 ''','_fb':'''
 def _fb(W,o,sb,eb,mh):
- f=eb;av=o^eb;d=0;nr=0;a=-1
+ f=eb;av=o^eb;d=0;a=-1
  while f:
   d+=1;f1=((f<<1)|(f>>1)|(f<<W)|(f>>W))&av;av^=f1
   if d>=mh and f1&sb:a=d;break
-  if d in (6,10,14) and f1.bit_count()<=1:nr+=1
-  if d==14 and nr==3:a=None;break
   d+=1;f=((f1<<1)|(f1>>1)|(f1<<W)|(f1>>W))&av
   if d>=mh and f&sb:a=d;break
   av^=f
@@ -281,10 +262,20 @@ def _fb(W,o,sb,eb,mh):
   if d>600 and f.bit_count()<=16:a=None;break
  else:a=-1
  return a
-''',}
+''','_rs':'''
+def _rs(R,C,rows,jn,si,ei,W,sp,ep):
+ a=R//2-2;a=0 if a<0 else R-5 if a>R-5 else a
+ so=int((b'#'*(W-C)).join(rows[a:a+5][::-1]).translate(_T),2)
+ p=(so<<1)&so;q=(so>>1)&so;rr=(so<<W)&so;ss=(so>>W)&so
+ mk=((1<<C)-1)*(1+(1<<W)+(1<<(2*W)))<<W
+ jc=((((p&q)&(rr|ss))|((rr&ss)&(p|q)))&mk).bit_count();oc=(so&mk).bit_count()
+ if jc*25<oc:return (so.bit_count()*R<=4500,)
+ a=_tr('_pk')(W,0,sp,ep,jc,oc,(b'#'*(W-C)).join(rows[::-1]).translate(_T))
+ if a is not None:return a
+ W2,g,sx,ex=_tr('_pp')(R,C,jn,si,ei);return _tr('_bi')(W2,g,sx,ex)
+'''}
 if __name__=='__main__':
- idr=os.environ.get('INPUT_DIR','/input');odr=os.environ.get('OUTPUT_DIR','/output')
- nm=None
+ idr=os.environ.get('INPUT_DIR','/input');odr=os.environ.get('OUTPUT_DIR','/output');nm=None
  for e in os.listdir(idr):
   if e.endswith('.in'):nm=e;break
  if nm is not None:
@@ -294,8 +285,8 @@ if __name__=='__main__':
    if not b:break
    ch.append(b)
   os.close(fd);rs=solve(b''.join(ch))
-  try:os.makedirs(odr)
-  except OSError:pass
-  fd=os.open(odr+'/'+nm[:-3]+'.out',os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o644)
+  try:fd=os.open(odr+'/'+nm[:-3]+'.out',os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o644)
+  except OSError:
+   os.makedirs(odr);fd=os.open(odr+'/'+nm[:-3]+'.out',os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o644)
   os.write(fd,rs);os.close(fd)
  os._exit(0)
